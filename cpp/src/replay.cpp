@@ -53,7 +53,7 @@ struct Action {
 struct Engine {
     const ReplayConfig& cfg;
     const FeedMeta& meta;
-    const StrategyConfig& sc;
+    StrategyConfig sc;
     Book book;
     Estimators est;
     ReplayResult res;
@@ -65,6 +65,7 @@ struct Engine {
     double cash = 0, fees_paid = 0;
     double peak_equity = 0, equity = 0;
     Ts killed_until = -1, last_decision_ts = -1, last_ts = -1, last_equity_sample = -1;
+    Ts last_fill_ts[2] = {-1, -1};
     std::optional<Price> last_mid2;
     std::deque<Fill> horizon_pending;
     std::map<std::pair<Price, int>, Qty> pending_trades;  // L2: traded qty at (px, side) not yet seen in depth
@@ -117,6 +118,7 @@ struct Engine {
         take = std::min(take, o.remaining);
         if (take <= 0) return;
         o.remaining -= take;
+        last_fill_ts[(int)s] = ts;
         if (!o.got_fill) { o.got_fill = true; int b = FillProbBuckets::bucket((double)o.qa0 / (double)sc.quote_qty); res.fill_prob.time_to_fill_sum[b] += (double)(ts - o.placed_ts) / 1e9; }
         record_fill(ts, s, o.px, take, maker);
         if (o.remaining <= 0) close_order(s, ts);
@@ -243,7 +245,7 @@ struct Engine {
         if (cfg.fixed_bid || cfg.fixed_ask) {
             d.bid = {cfg.fixed_bid.has_value(), cfg.fixed_bid.value_or(0)};
             d.ask = {cfg.fixed_ask.has_value(), cfg.fixed_ask.value_or(0)};
-        } else d = mm::decide(sc, meta, est, *bb, *ba, inventory);
+        } else d = mm::decide(sc, meta, est, *bb, *ba, inventory, book.level_qty(Side::Bid, *bb), book.level_qty(Side::Ask, *ba));
         res.decisions++;
         n_dec++; sum_half += d.half_spread_ticks; sum_vpin += est.vpin(); sum_sigma += est.sigma_ticks(); sum_kappa += est.kappa_ticks();
         if (d.pull_all) {
@@ -254,6 +256,7 @@ struct Engine {
         if (est.vpin() > sc.vpin_widen) res.vpin_widen_decisions++;
         Quote qs[2] = {d.bid, d.ask};
         for (int i = 0; i < 2; i++) {
+            if (last_fill_ts[i] >= 0 && ts - last_fill_ts[i] < sc.fill_cooldown_ns) qs[i].want = false;
             if (!qs[i].want) {
                 if (target_valid[i]) { send({Action::Pull, ts, (Side)i, 0, 0}); target_valid[i] = false; res.pulls_sent++; }
                 continue;
@@ -304,7 +307,10 @@ struct Engine {
             if (mid) { est.on_mid(e.ts, 0.5 * (double)*mid); last_mid2 = mid; if (res.mid_start == 0 && e.ts >= cfg.session_start) res.mid_start = 0.5 * (double)*mid / meta.price_scale; }
             resolve_horizon(e.ts, false);
             if (active_window && !ended && mid) {
-                if (!quoting_started) { quoting_started = true; quoting_start_ts = e.ts; peak_equity = 0; }
+                if (!quoting_started) {
+                    quoting_started = true; quoting_start_ts = e.ts; peak_equity = 0;
+                    if (sc.max_drawdown <= 0) sc.max_drawdown = 0.02 * to_ccy(*mid, sc.max_inventory) * 0.5;
+                }
                 equity = cash + to_ccy(*mid, inventory) * 0.5 - fees_paid;
                 peak_equity = std::max(peak_equity, equity);
                 res.max_drawdown = std::max(res.max_drawdown, peak_equity - equity);
@@ -330,6 +336,7 @@ struct Engine {
         if (n_dec) { res.avg_half_spread_ticks = sum_half / n_dec; res.avg_vpin = sum_vpin / n_dec; res.avg_sigma_ticks = sum_sigma / n_dec; res.avg_kappa_ticks = sum_kappa / n_dec; }
         res.seconds_quoting = quoting_started ? (double)(quoting_end_ts - quoting_start_ts) / 1e9 : 0;
         res.oracle_mismatch_rows = oracle_mismatch_rows;
+        res.drawdown_limit = sc.max_drawdown;
     }
     std::optional<Price> last_mid2_dec;
 };
@@ -341,7 +348,7 @@ ReplayResult replay(const std::vector<Event>& events, const ReplayConfig& cfg, c
     Qty bucket = cfg.strat.vpin_bucket_qty;
     if (bucket <= 0) {
         EventStats s = scan_events(events, cfg.session_start, cfg.session_end);
-        bucket = std::max<Qty>(1, s.exec_volume / 250);
+        bucket = std::max<Qty>(1, s.exec_volume / 50);
     }
     eng.est.set_vpin_bucket(bucket);
     eng.run(events);

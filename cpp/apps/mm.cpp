@@ -69,7 +69,10 @@ StrategyConfig strat_from(const Args& a, const Feed& f) {
     s.tau_sec = a.num("tau", s.tau_sec);
     s.quote_qty = (Qty)a.num("qty", f.meta.l3 && f.meta.qty_scale == 1 ? 100 : 1e6);  // 100 shares | 0.01 BTC
     s.max_inventory = (Qty)a.num("max-inv", 10.0 * (double)s.quote_qty);
-    s.max_drawdown = a.num("max-dd", a.has("no-kill") ? 1e18 : (f.meta.qty_scale == 1 ? 200.0 : 100.0));
+    s.max_drawdown = a.num("max-dd", a.has("no-kill") ? 1e18 : 0);
+    s.spread_mult = a.num("spread-mult", s.spread_mult);
+    s.microprice_weight = a.num("microprice", s.microprice_weight);
+    s.fill_cooldown_ns = (Ts)(a.num("fill-cooldown-ms", 500) * 1e6);
     if (a.has("no-kill")) { s.max_inventory = (Qty)1e15; s.stale_feed_ns = (Ts)1e18; }
     s.stale_feed_ns = (Ts)(a.num("stale-sec", (double)s.stale_feed_ns / 1e9) * 1e9);
     s.vpin_enabled = !a.has("no-vpin");
@@ -145,11 +148,25 @@ int cmd_verify_snapshot(const Args& a) {
         }
         extra = (int64_t)book.n_orders() - ok - wrong;
     } else {
+        // REST depth snapshots are truncated (Binance: 1000 levels/side), so compare the best `top`
+        // levels of the later snapshot and only count our extra levels inside that price range.
+        int top = (int)a.num("top", 200);
         std::map<std::pair<int, Price>, Qty> want;
-        for (auto& e : s1.entries) want[{(int)e.side, e.px}] = e.qty;
-        for (auto& [px, lv] : book.bids()) { auto it = want.find({0, px}); if (it == want.end()) extra++; else if (it->second == lv.total) ok++; else wrong++; }
-        for (auto& [px, lv] : book.asks()) { auto it = want.find({1, px}); if (it == want.end()) extra++; else if (it->second == lv.total) ok++; else wrong++; }
+        std::vector<Price> sb, sa;
+        for (auto& e : s1.entries) (e.side == Side::Bid ? sb : sa).push_back(e.px);
+        std::sort(sb.begin(), sb.end(), std::greater<Price>()); std::sort(sa.begin(), sa.end());
+        if ((int)sb.size() > top) sb.resize(top);
+        if ((int)sa.size() > top) sa.resize(top);
+        for (auto& e : s1.entries) {
+            bool in = e.side == Side::Bid ? (!sb.empty() && e.px >= sb.back()) : (!sa.empty() && e.px <= sa.back());
+            if (in) want[{(int)e.side, e.px}] = e.qty;
+        }
+        for (auto& [px, lv] : book.bids()) { if (sb.empty() || px < sb.back()) continue; auto it = want.find({0, px}); if (it == want.end()) extra++; else if (it->second == lv.total) ok++; else wrong++; }
+        for (auto& [px, lv] : book.asks()) { if (sa.empty() || px > sa.back()) continue; auto it = want.find({1, px}); if (it == want.end()) extra++; else if (it->second == lv.total) ok++; else wrong++; }
         missing = (int64_t)want.size() - ok - wrong;
+        std::vector<SnapshotEntry> kept;
+        for (auto& e : s1.entries) if (want.count({(int)e.side, e.px})) kept.push_back(e);
+        s1.entries = kept;  // match_rate denominator and best-level check below use the compared set
     }
     // top-of-book agreement too
     auto bb = book.best_bid(), ba = book.best_ask();
@@ -180,11 +197,11 @@ int cmd_count(const Args& a) {
 void print_result_json(const ReplayResult& r, FILE* out) {
     fprintf(out, "{\"session\":\"%s\",\"latency_us\":%.3f,\"pnl\":%.4f,\"spread_capture\":%.4f,\"adverse_selection\":%.4f,\"inventory_cost\":%.4f,\"fees\":%.4f,"
                  "\"fills\":%lld,\"maker_fills\":%lld,\"taker_fills\":%lld,\"quotes_sent\":%lld,\"kills\":%d,\"kills_inventory\":%d,\"kills_drawdown\":%d,\"kills_stale\":%d,"
-                 "\"max_abs_inventory\":%lld,\"final_inventory\":%lld,\"max_drawdown\":%.4f,\"avg_half_spread_ticks\":%.3f,\"avg_vpin\":%.4f,\"avg_sigma_ticks\":%.4f,\"avg_kappa_ticks\":%.4f,"
+                 "\"max_abs_inventory\":%lld,\"final_inventory\":%lld,\"max_drawdown\":%.4f,\"drawdown_limit\":%.4f,\"avg_half_spread_ticks\":%.3f,\"avg_vpin\":%.4f,\"avg_sigma_ticks\":%.4f,\"avg_kappa_ticks\":%.4f,"
                  "\"vpin_pull_decisions\":%d,\"vpin_widen_decisions\":%d,\"events\":%lld,\"seconds_quoting\":%.1f,\"fill_prob\":[",
             r.session.c_str(), (double)r.latency_ns / 1e3, r.pnl, r.spread_capture, r.adverse_selection, r.inventory_cost, r.fees,
             (long long)r.fills, (long long)r.maker_fills, (long long)r.taker_fills, (long long)r.quotes_sent, r.kills, r.kills_inventory, r.kills_drawdown, r.kills_stale,
-            (long long)r.max_abs_inventory, (long long)r.final_inventory, r.max_drawdown, r.avg_half_spread_ticks, r.avg_vpin, r.avg_sigma_ticks, r.avg_kappa_ticks,
+            (long long)r.max_abs_inventory, (long long)r.final_inventory, r.max_drawdown, r.drawdown_limit, r.avg_half_spread_ticks, r.avg_vpin, r.avg_sigma_ticks, r.avg_kappa_ticks,
             r.vpin_pull_decisions, r.vpin_widen_decisions, (long long)r.events, r.seconds_quoting);
     for (int b = 0; b < FillProbBuckets::N; b++)
         fprintf(out, "%s{\"bucket\":%d,\"placements\":%lld,\"filled\":%lld}", b ? "," : "", b, (long long)r.fill_prob.placements[b], (long long)r.fill_prob.filled[b]);

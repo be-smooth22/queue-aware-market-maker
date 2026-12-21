@@ -86,9 +86,15 @@ double Estimators::kappa_frac(double mid_units) const {
 }
 
 Decision decide(const StrategyConfig& cfg, const FeedMeta& meta, const Estimators& est,
-                Price best_bid, Price best_ask, Qty inventory) {
+                Price best_bid, Price best_ask, Qty inventory, Qty bid_qty, Qty ask_qty) {
     Decision d;
     double mid = 0.5 * ((double)best_bid + (double)best_ask);
+    // microprice: queue-imbalance-weighted mid, a short-horizon predictor of the next mid move
+    double centre = mid;
+    if (bid_qty > 0 && ask_qty > 0) {
+        double micro = ((double)best_bid * (double)ask_qty + (double)best_ask * (double)bid_qty) / (double)(bid_qty + ask_qty);
+        centre = mid + cfg.microprice_weight * (micro - mid);
+    }
     double tick = (double)meta.tick_units;
     double q = (double)inventory / (double)cfg.quote_qty;
     double sigma2 = est.sigma2_frac_per_sec(mid);
@@ -97,14 +103,14 @@ Decision decide(const StrategyConfig& cfg, const FeedMeta& meta, const Estimator
     double risk = g * sigma2 * cfg.tau_sec;                       // fraction
     double reservation_frac = -q * risk;                          // relative to mid
     double spread_frac = risk + (2.0 / g) * std::log(1.0 + g / kappa);
-    double half_ticks = 0.5 * spread_frac * mid / tick;
+    double half_ticks = 0.5 * spread_frac * mid / tick * cfg.spread_mult;
     double skew_ticks = -q * cfg.inventory_skew_ticks;
     double vpin = est.vpin();
     if (cfg.vpin_enabled && vpin > cfg.vpin_pull) { d.pull_all = true; return d; }
     if (cfg.vpin_enabled && vpin > cfg.vpin_widen)
         half_ticks *= 1.0 + cfg.vpin_widen_mult * (vpin - cfg.vpin_widen) / std::max(1e-9, 1.0 - cfg.vpin_widen);
     half_ticks = std::clamp(half_ticks, 0.5, (double)cfg.max_half_spread_ticks);
-    double r_ticks = (mid + reservation_frac * mid) / tick + skew_ticks;
+    double r_ticks = (centre + reservation_frac * mid) / tick + skew_ticks;
     d.half_spread_ticks = half_ticks;
     d.reservation_units = r_ticks * tick;
     Price bid = (Price)std::floor(r_ticks - half_ticks) * meta.tick_units;

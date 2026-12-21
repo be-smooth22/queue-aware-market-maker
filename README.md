@@ -1,0 +1,106 @@
+# Queue-aware market maker on replayed L3 order-book data
+
+C++20 limit-order-book reconstruction + latency-aware strategy replay, with a Python (uv) analysis
+package. Everything measured here runs on real data: the free LOBSTER sample day (NASDAQ L3 messages
+with order ids, 2012-06-21, AMZN and MSFT), a live Bitstamp BTC-USD L3 recording (order ids), a live
+Binance BTCUSDT L2-diff + trade recording and one full day of Binance aggTrades. Numbers, commands
+and caveats are in [RESULTS.md](RESULTS.md).
+
+## What it does
+
+```
+feeds (LOBSTER csv | normalised csv from scripts/convert_*.py)
+   -> Book (L3: order-id map + price levels, phantom depth for pre-session orders; L2: levels)
+   -> Replay engine (ns exchange clock; our quote/cancel decisions land `latency` ns later;
+                     queue-ahead tracking per resting order; fill rules; PnL attribution; kill switch)
+   -> Avellaneda-Stoikov quoting (online sigma, kappa; inventory skew; VPIN gating; fee tiers)
+   -> CSV per (session x latency)  ->  python/mmlab: plots + summary.json
+```
+
+* **Book** (`cpp/include/mm/book.hpp`): add / reduce / delete / execute / change by order id, or
+  absolute level sets for L2. Every known order carries an arrival index, so "is this order ahead of
+  mine" is exact. LOBSTER files have no opening snapshot and a level-k file only carries messages that
+  touch the top k levels, so depth that was resting before the file starts (or that left the window)
+  is kept as *phantom* quantity; `mm::WindowResync` uses the orderbook rows as a depth-window oracle
+  and flags any level that stayed visible and disagrees.
+* **Replay** (`cpp/src/replay.cpp`): events are processed in exchange time. A decision taken at `t`
+  takes effect at `t + latency`; everything the market does in between can hit the stale quote. Our
+  order joins the back of its level (`queue_ahead` = resting quantity there). Queue-ahead decreases by
+  executions at the level and by cancels of orders that arrived before ours (exact with order ids;
+  pro-rata for L2, where trades seen on the trade stream are attributed before cancels). We fill when
+  executions at our price exhaust the queue ahead, when a trade prints at a worse price on our side (the
+  aggressor would have hit us first), or when an order is added that crosses our price. A quote that
+  lands crossing the book because the market moved during the latency becomes a taker fill.
+* **Strategy** (`cpp/src/strategy.cpp`): reservation price `mid - q*gamma*sigma^2*tau`, spread
+  `gamma*sigma^2*tau + (2/gamma) ln(1 + gamma/kappa)` (Avellaneda-Stoikov), in fractional-return units
+  so one `gamma` works for a $30 stock and a $46k coin. `sigma` is an EWMA of sampled mid changes;
+  `kappa` is refit every 500 executions from the exponential decay of execution counts vs distance
+  from the mid. VPIN (volume-synchronised probability of informed trading, 50 volume buckets of 1/50 of
+  session volume) widens the spread above 0.6 and pulls quotes above 0.85. A post-fill cooldown keeps
+  the quote from being run over twice in a sweep. Fee tiers: Binance VIP0..VIP9, NASDAQ add/remove,
+  Coinbase. Kill switch: max inventory, max drawdown (2% of max position notional), stale feed, each
+  with a cooldown; it pulls quotes and flattens at the touch.
+* **Attribution**: per fill, spread capture = (mid - price) x signed qty; adverse selection = (mid 2 s
+  after the fill - mid at fill) x signed qty; fees from the tier; inventory cost = the remainder of the
+  mark-to-market PnL (carry beyond the 2 s horizon and flattening). The identity is asserted in a test.
+* **Fill probability vs queue-ahead**: every placement is bucketed by `queue_ahead / quote size` at
+  the moment it rests; the outcome (any fill before we cancel it) gives an empirical fill curve.
+
+## Build, test, reproduce (5 commands)
+
+```
+make build                 # cmake + ninja, Release, googletest fetched by CMake
+make test                  # 16 C++ tests (book, queue tracking, strategy, LOBSTER row-by-row proof) + pytest
+make data                  # LOBSTER sample day via GitHub-LFS mirrors + Binance aggTrades day (~280 MB)
+make record                # ~25 min: live Binance L2 + Bitstamp L3 recordings, then conversion
+make results               # verification JSON, latency sweeps on 4 threads, plots + summary.json
+```
+
+Single runs: `./cpp/build/mm replay --lobster <msg.csv> --book <orderbook.csv> --latency-us 100
+--start-sec 36000 --end-sec 39600` or `./cpp/build/mm sweep ... --latencies-us 10,100,1000 --split-sec 3600`.
+
+## Resume bullets with the measured values
+
+* Rebuilt the limit order book from L3 feeds in C++ with a nanosecond event clock and deterministic
+  replay: LOBSTER NASDAQ L3 (269,748 and 668,765 messages per trading day for AMZN / MSFT 2012-06-21),
+  live Bitstamp BTC-USD L3 (40.3 M order events/day, extrapolated from an 11.5 min recording) and live
+  Binance BTCUSDT L2 diffs + trades (33.8 M events/day, extrapolated from 23.5 min; Binance publishes no
+  L3 feed, see caveats). The rebuilt book equals the LOBSTER orderbook file on all 10 levels after every
+  one of 938,513 messages, and equals later Bitstamp (8,006 / 7,977 orders by id) and Binance (top-200
+  levels) REST snapshots exactly.
+* Avellaneda-Stoikov quoting with queue-position tracking (exact with order ids, pro-rata on L2),
+  online sigma / kappa, VPIN adverse-selection gating, inventory skew and exchange fee tiers.
+* Latency-PnL frontier over 12 replayed LOBSTER sessions, latency swept 10 us -> 5 ms (14 points):
+  PnL fell 37% (-$2,493 -> -$3,419), a latency cost equal to 81% of the 10 us spread capture; the cost
+  is ~0 up to ~70 us and reaches half of its 5 ms value at **97 us** (bootstrap over sessions: 80-358 us).
+  Stale-quote crossings rise from 1.8% to 7.1% of fills. Empirical fill probability vs queue-ahead
+  measured on 14,961 placements (LOBSTER) + 169 (Bitstamp) + 3,872 (Binance).
+* PnL attribution into spread capture, adverse selection (2 s), inventory cost and fees per session;
+  risk kill-switch over 15 replayed sessions (8 activations at 10 us: 4 inventory, 4 stale-feed;
+  112 over all 210 replays).
+
+The strategy itself loses money on this data at every latency (adverse selection of ~2.5 ticks/share
+over 2 s on AMZN exceeds the captured half-spread): the bullets report the measured latency *cost*, not
+a profitable strategy. See RESULTS.md for the honest version of each claim.
+
+## Design notes (why)
+
+* **Why VPIN for adverse-selection gating.** Order flow toxicity is what a maker pays for; VPIN
+  measures it from the data a maker already has (signed executed volume) with no model fit, and in
+  volume time, so it adapts across a $30 stock and BTC. The replay reports how often it widened/pulled.
+* **How fill probability is estimated from queue-ahead.** Not a model: each resting order's
+  queue-ahead is tracked event by event (executions at the level and cancels of orders with an earlier
+  arrival index; LOBSTER pre-session orders are phantom depth that is also ahead of us), and the curve is
+  the fraction of placements in each queue-ahead bucket that got any fill before we cancelled.
+* **Why phantom depth and window resync.** LOBSTER level-10 files are provably incomplete below the
+  window (a level that leaves it can be cancelled silently); without the oracle, stale deep levels
+  surface at the top within minutes. The strict (no resync) match rate is reported alongside.
+* **Latency semantics.** One-way, applied to our outbound actions only (the feed is assumed to be
+  seen at exchange time); the adversarial part is that the exchange keeps trading against our stale
+  quote until the cancel/replace lands.
+
+## Layout
+
+`cpp/` library + `apps/mm.cpp` CLI (`verify-lobster`, `verify-snapshot`, `count`, `replay`, `sweep`),
+`cpp/tests/` googletest, `python/mmlab/` analysis, `scripts/` data fetch / recorders / converters /
+verification, `results/` plots, sweep CSVs, `summary.json`, `verification.json`.

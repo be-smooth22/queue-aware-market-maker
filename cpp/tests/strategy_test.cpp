@@ -51,8 +51,8 @@ TEST(Strategy, VpinGatesQuotes) {
     // widened spread between the two thresholds
     Estimators est3(cfg, meta);
     est3.set_vpin_bucket(100);
-    for (int i = 0; i < 60; i++) { est3.on_exec(0, 2238200, 80, Side::Ask, 2238100); est3.on_exec(0, 2238000, 20, Side::Bid, 2238100); }
-    EXPECT_NEAR(est3.vpin(), 0.6, 1e-9);
+    for (int i = 0; i < 60; i++) { est3.on_exec(0, 2238200, 85, Side::Ask, 2238100); est3.on_exec(0, 2238000, 15, Side::Bid, 2238100); }
+    EXPECT_NEAR(est3.vpin(), 0.7, 1e-9);
     Decision d3 = decide(cfg, meta, est3, 2238000, 2238200, 0);
     EXPECT_GT(d3.half_spread_ticks, d2.half_spread_ticks);
 }

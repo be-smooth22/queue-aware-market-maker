@@ -47,7 +47,7 @@ struct ReplayResult {
     int kills = 0, kills_inventory = 0, kills_drawdown = 0, kills_stale = 0;
     int vpin_pull_decisions = 0, vpin_widen_decisions = 0;
     double pnl = 0, spread_capture = 0, adverse_selection = 0, inventory_cost = 0, fees = 0;
-    double max_drawdown = 0, gross_traded = 0;
+    double max_drawdown = 0, gross_traded = 0, drawdown_limit = 0;
     double avg_half_spread_ticks = 0, avg_vpin = 0, avg_sigma_ticks = 0, avg_kappa_ticks = 0;
     double mid_start = 0, mid_end = 0;
     double seconds_quoting = 0;

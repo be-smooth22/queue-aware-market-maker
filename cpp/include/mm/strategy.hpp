@@ -17,7 +17,8 @@ struct Fees {
 std::optional<Fees> fee_tier(const std::string& name);
 
 struct StrategyConfig {
-    double gamma = 100;              // risk aversion, in 1/(fractional return)^2 units
+    double gamma = 300;              // risk aversion, in 1/(fractional return)^2 units
+    double microprice_weight = 1.0;  // reservation price centred on mid + w * (microprice - mid)
     double tau_sec = 30;             // horizon used in the AS reservation price and spread
     double sigma_floor_ticks = 0.3;  // per sqrt(second)
     double kappa_floor_ticks = 0.05, kappa_cap_ticks = 20;
@@ -25,13 +26,15 @@ struct StrategyConfig {
     Ts decision_interval_ns = 100'000'000;  // also re-decide on every top-of-book change
     int min_requote_ticks = 1;
     int max_half_spread_ticks = 400;
+    double spread_mult = 0.5;              // scales the AS optimal spread (1 = textbook)
     double inventory_skew_ticks = 0.0;     // extra linear skew per unit of q (beyond the AS term)
-    Qty vpin_bucket_qty = 0;               // 0 => session exec volume / 250
+    Ts fill_cooldown_ns = 500'000'000;     // after a maker fill, do not requote that side for this long
+    Qty vpin_bucket_qty = 0;               // 0 => session exec volume / 50
     int vpin_window = 50;
-    double vpin_widen = 0.45, vpin_pull = 0.8, vpin_widen_mult = 2.0;
+    double vpin_widen = 0.6, vpin_pull = 0.85, vpin_widen_mult = 2.0;
     bool vpin_enabled = true;
     Qty max_inventory = 1000;
-    double max_drawdown = 1e18;            // currency
+    double max_drawdown = 0;               // currency; <= 0 => 2% of max_inventory x session start mid
     Ts stale_feed_ns = 10'000'000'000;     // 10 s without exchange events = stale
     Ts cooldown_ns = 60'000'000'000;
     Ts adverse_horizon_ns = 2'000'000'000;
@@ -69,6 +72,6 @@ struct Decision { Quote bid, ask; bool pull_all = false; double half_spread_tick
 
 // Avellaneda-Stoikov quoting with inventory skew and VPIN gating. Pure function of the inputs.
 Decision decide(const StrategyConfig& cfg, const FeedMeta& meta, const Estimators& est,
-                Price best_bid, Price best_ask, Qty inventory);
+                Price best_bid, Price best_ask, Qty inventory, Qty bid_qty = 0, Qty ask_qty = 0);
 
 }  // namespace mm

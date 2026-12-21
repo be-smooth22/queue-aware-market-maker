@@ -1,0 +1,27 @@
+{
+"lobster": {
+"AMZN": {"rows":269748,"levels":10,"windowed_all_levels_match_rate":1.000000,"windowed_l1_match_rate":1.000000,"windowed_mismatch_rows":0,"first_windowed_mismatch_row":-1,"resyncs":19677,"strict_all_levels_match_rate":0.933772,"strict_l1_match_rate":1.000000,"unknown_id_events":12788,"seconds":0.320,"rows_per_sec":842356,"per_level_windowed_match_rate":[1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000]},
+"MSFT": {"rows":668765,"levels":10,"windowed_all_levels_match_rate":1.000000,"windowed_l1_match_rate":1.000000,"windowed_mismatch_rows":0,"first_windowed_mismatch_row":-1,"resyncs":1590,"strict_all_levels_match_rate":0.997622,"strict_l1_match_rate":1.000000,"unknown_id_events":4559,"seconds":0.721,"rows_per_sec":926933,"per_level_windowed_match_rate":[1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000,1.000000]}
+},
+"counts": {
+"lobster_AMZN": {"events":269748,"span_sec":23399.942,"events_per_sec":11.53,"events_per_day_extrapolated":995995,"exec_volume":810755,"add":131954,"reduce":2917,"delete":123458,"exec":8974,"exec_hidden":2445,"change":0,"set_level":0,"trade":0,"other":0},
+"lobster_MSFT": {"events":668765,"span_sec":23399.894,"events_per_sec":28.58,"events_per_day_extrapolated":2469297,"exec_volume":10824421,"add":329566,"reduce":5602,"delete":300183,"exec":29798,"exec_hidden":3616,"change":0,"set_level":0,"trade":0,"other":0},
+"binance_live_l2": {"events":551389,"span_sec":1409.714,"events_per_sec":391.14,"events_per_day_extrapolated":33794096,"exec_volume":16891354000,"add":0,"reduce":0,"delete":0,"exec":0,"exec_hidden":0,"change":0,"set_level":497080,"trade":54309,"other":0},
+"bitstamp_live_l3": {"events":320454,"span_sec":687.157,"events_per_sec":466.35,"events_per_day_extrapolated":40292430,"exec_volume":719626901,"add":160098,"reduce":0,"delete":160052,"exec":221,"exec_hidden":0,"change":83,"set_level":0,"trade":0,"other":0},
+"binance_aggtrades_day": {"file": "BTCUSDT-aggTrades-2026-12-19.csv", "agg_trades": 1008437}
+},
+"binance_l2_snapshot_checks": [
+{"mode":"l2","seq0":105762970714,"seq1":105763167337,"events_applied":114668,"events_skipped":412,"noop_events":13099,"snapshot_entries":400,"match":400,"wrong":0,"missing":0,"extra":0,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":0}
+,
+{"mode":"l2","seq0":105763167337,"seq1":105763354108,"events_applied":105630,"events_skipped":115080,"noop_events":8647,"snapshot_entries":400,"match":400,"wrong":0,"missing":0,"extra":0,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":0}
+,
+{"mode":"l2","seq0":105763354108,"seq1":105763589257,"events_applied":130727,"events_skipped":220710,"noop_events":11364,"snapshot_entries":400,"match":400,"wrong":0,"missing":0,"extra":0,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":0}
+,
+{"mode":"l2","seq0":105763589257,"seq1":105763779853,"events_applied":111204,"events_skipped":351437,"noop_events":11478,"snapshot_entries":400,"match":400,"wrong":0,"missing":0,"extra":0,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":0}
+],
+"bitstamp_l3_snapshot_checks": [
+{"mode":"l3","seq0":654,"seq1":124905,"events_applied":124251,"events_skipped":654,"noop_events":21,"snapshot_entries":8006,"match":8006,"wrong":0,"missing":0,"extra":2,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":8008}
+,
+{"mode":"l3","seq0":124905,"seq1":280479,"events_applied":155574,"events_skipped":124905,"noop_events":22,"snapshot_entries":7977,"match":7977,"wrong":0,"missing":0,"extra":0,"match_rate":1.000000,"best_bid_ok":true,"best_ask_ok":true,"book_orders":7977}
+]
+}
