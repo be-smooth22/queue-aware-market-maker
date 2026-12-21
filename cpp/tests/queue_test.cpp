@@ -124,5 +124,6 @@ TEST(Queue, AttributionIdentityAndKillSwitch) {
     EXPECT_EQ(r.taker_fills, 1);
     EXPECT_EQ(r.final_inventory, 0);
     EXPECT_NEAR(r.pnl, r.spread_capture + r.adverse_selection + r.inventory_cost + r.fees, 1e-9);
-    EXPECT_GT(r.spread_capture, 0);  // bought at 1000 with mid 1001
+    EXPECT_EQ(r.maker_fills, 1);
+    EXPECT_LT(r.spread_capture, 0);  // the taker flatten crosses the spread: negative capture
 }
